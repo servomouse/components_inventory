@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Electronics Components Inventory</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="container">
+        <div class="left-panel">
+            <div class="action-buttons">
+                <button id="openFileBtn" class="file-button">Open File</button>
+                <button id="saveFileBtn" class="file-button">Save to File</button>
+                <button id="addComponentBtn" class="add-button">Add Component</button>
+                <button id="themeToggleBtn" class="theme-button" type="button" aria-pressed="false">Dark theme: Off</button>
+            </div>
+
+            <div class="search-container">
+                <input type="text" id="searchInput" class="search-input" placeholder="Search components...">
+                <div class="search-help">
+                    Search by value/name or use filters: "package:0805", "type:SMD ceramic", etc.
+                </div>
+                <div id="activeFilters"></div>
+            </div>
+            
+            <div id="componentTables">
+                <!-- Component tables will be dynamically generated here -->
+            </div>
+        </div>
+        
+        <div class="right-panel">
+            <div id="statsContainer" class="stats-container">
+                <h3>Overall Statistics</h3>
+                <div id="statsContent">
+                    <!-- Stats will be dynamically generated here -->
+                </div>
+            </div>
+            
+            <div id="componentDetail" class="component-detail" style="display: none;">
+                <h3>Component Details</h3>
+                <div id="componentDetailContent">
+                    <!-- Component details will be shown here -->
+                </div>
+                <button id="updateComponentBtn" class="update-button">Update Component</button>
+                <button id="deleteComponentBtn" class="delete-button">Delete Component</button>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Initial Modal -->
+    <div id="initialModal" class="modal initial-modal">
+        <div class="modal-content">
+            <h2>Electronics Components Inventory</h2>
+            <p>Would you like to open an existing inventory file or create a new one?</p>
+            <button id="createNewBtn" class="choice-button">Create New</button>
+            <button id="openExistingBtn" class="choice-button secondary">Open File</button>
+        </div>
+    </div>
+    
+    <!-- Add Component Modal -->
+    <div id="addComponentModal" class="modal">
+        <div class="modal-content">
+            <span class="close">&times;</span>
+            <h2>Add New Component</h2>
+            <form id="addComponentForm">
+                <div class="form-group">
+                    <label for="componentType">Component Type:</label>
+                    <select id="componentType" required>
+                        <option value="">Select a type</option>
+                        <option value="capacitors">Capacitor</option>
+                        <option value="resistors">Resistor</option>
+                        <option value="diodes">Diode</option>
+                        <option value="leds">LEDs</option>
+                        <option value="optocouples">Optocouple</option>
+                        <option value="transistors">Transistor</option>
+                        <option value="ics">IC</option>
+                        <option value="vacuum_tubes">Vacuum tube</option>
+                        <option value="soms/devboards">SOM/Devboard</option>
+                        <option value="sockets">Socket</option>
+                        <option value="buttons/switches">Button/Switch</option>
+                    </select>
+                </div>
+                
+                <div id="componentFields">
+                    <!-- Dynamic fields will be added here based on component type -->
+                </div>
+                
+                <button type="submit" class="add-button">Add Component</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Hidden file input -->
+    <input type="file" id="fileInput" accept=".json">
+
+    <script src="script.js" defer></script>
+</body>
+</html>
