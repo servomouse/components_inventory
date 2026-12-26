@@ -7,7 +7,7 @@
                     "package": "0805",
                     "type": "SMD ceramic",
                     "amount": 10,
-                    "datasheet": "https://example.com/datasheet.pdf",
+                    "datasheets": [],
                     "kicad_symbol": "Capacitor_SMD",
                     "kicad_footprint": "Capacitor_SMD:C_0805_2012Metric",
                     "model_3d": "https://example.com/3dmodel.step"
@@ -26,7 +26,7 @@
                     "power": 0.125,
                     "package": "0805",
                     "amount": 25,
-                    "datasheet": "https://example.com/resistor_datasheet.pdf",
+                    "datasheets": [],
                     "kicad_symbol": "Resistor_SMD",
                     "kicad_footprint": "Resistor_SMD:R_0805_2012Metric",
                     "model_3d": "https://example.com/resistor_3d.step"
@@ -44,7 +44,7 @@
                     "package": "TQFP-32",
                     "type": "Microcontroller",
                     "amount": 5,
-                    "datasheet": "https://example.com/atmega328p.pdf",
+                    "datasheets": [],
                     "kicad_symbol": "MCU_Microchip_ATmega",
                     "kicad_footprint": "Package_QFP:TQFP-32_7x7mm_P0.8mm",
                     "model_3d": "https://example.com/atmega328p.step"
@@ -58,7 +58,7 @@
             ]
         };
 
-        const optionalFields = ['datasheet', 'kicad_symbol', 'kicad_footprint', 'model_3d'];
+        const optionalFields = ['kicad_symbol', 'kicad_footprint', 'model_3d'];
         const fieldDefinitions = {
             value: { label: 'Value' },
             name: { label: 'Name' },
@@ -70,7 +70,6 @@
             description: { label: 'Description' },
             socket: { label: 'Socket' },
             amount: { label: 'Amount', type: 'number', default: 1 },
-            datasheet: { label: 'Datasheet Link', required: false },
             kicad_symbol: { label: 'KiCAD Symbol', required: false },
             kicad_footprint: { label: 'KiCAD Footprint', required: false },
             model_3d: { label: '3D Model Link', required: false }
@@ -105,6 +104,13 @@
             'buttons/switches': 'name description amount'
         };
         const collapsedCategories = new Set();
+        const inventoryRoot = 'components_inventory/';
+        const inventoryJsonPath = `${inventoryRoot}components_inventory.json`;
+        let inventoryArchive = null;
+        let datasheetFileSequence = 0;
+        const datasheetObjectUrls = new Set();
+        let hasUnsavedChanges = false;
+        let inventoryRevision = 0;
 
         // Current selected component
         let selectedComponent = null;
@@ -127,7 +133,6 @@
         const componentFieldsContainer = document.getElementById('componentFields');
         const addComponentForm = document.getElementById('addComponentForm');
         const closeModal = document.querySelector('.close');
-        const updateComponentBtn = document.getElementById('updateComponentBtn');
         const deleteComponentBtn = document.getElementById('deleteComponentBtn');
         const activeFiltersContainer = document.getElementById('activeFilters');
         const initialModal = document.getElementById('initialModal');
@@ -158,8 +163,16 @@
             closeModal.addEventListener('click', hideAddComponentModal);
             componentType.addEventListener('change', renderComponentFields);
             addComponentForm.addEventListener('submit', addNewComponent);
-            updateComponentBtn.addEventListener('click', updateComponentFields);
             deleteComponentBtn.addEventListener('click', deleteComponent);
+            window.addEventListener('beforeunload', event => {
+                if (hasUnsavedChanges) {
+                    event.preventDefault();
+                    event.returnValue = '';
+                }
+            });
+            window.addEventListener('pagehide', () => {
+                datasheetObjectUrls.forEach(objectUrl => URL.revokeObjectURL(objectUrl));
+            });
             
             window.addEventListener('click', (event) => {
                 if (event.target === addComponentModal) {
@@ -175,6 +188,11 @@
             themeToggleBtn.textContent = `Dark theme: ${isDark ? 'On' : 'Off'}`;
         }
 
+        function markInventoryChanged() {
+            inventoryRevision += 1;
+            hasUnsavedChanges = true;
+        }
+
         // Create a new empty inventory
         function createNewInventory() {
             components = {
@@ -182,45 +200,61 @@
                 "resistors": [],
                 "ics": []
             };
-            
+            inventoryArchive = new JSZip();
+            inventoryArchive.folder(inventoryRoot);
+            inventoryArchive.folder(`${inventoryRoot}Datasets/`);
+            inventoryArchive.folder(`${inventoryRoot}Images/`);
+            selectedComponent = null;
+            markInventoryChanged();
             initialModal.style.display = 'none';
+            componentDetail.style.display = 'none';
+            document.getElementById('statsContainer').style.display = 'block';
             renderComponentTables();
             renderStats();
         }
 
         // Handle file open
-        function handleFileOpen(event) {
+        async function handleFileOpen(event) {
             const file = event.target.files[0];
             if (!file) return;
-            
-            const reader = new FileReader();
-            reader.onload = function(e) {
-                try {
-                    const data = JSON.parse(e.target.result);
-                    if (validateComponentsData(data)) {
-                        components = data;
-                        renderComponentTables();
-                        renderStats();
-                        
-                        // Show success message
-                        showNotification('File loaded successfully!', 'success');
-                    } else {
-                        showNotification('Invalid file format. Please select a valid components JSON file.', 'error');
-                    }
-                } catch (error) {
-                    showNotification('Error parsing file. Please check the file format.', 'error');
-                    console.error('Error parsing JSON:', error);
+
+            try {
+                const archive = await JSZip.loadAsync(file);
+                const inventoryFile = archive.file(inventoryJsonPath);
+                if (!inventoryFile) {
+                    showNotification('This ZIP does not contain components_inventory/components_inventory.json.', 'error');
+                    return;
                 }
-            };
-            reader.readAsText(file);
-            
-            // Reset the file input value so the same file can be selected again
-            event.target.value = '';
+
+                const data = JSON.parse(await inventoryFile.async('string'));
+                if (!validateComponentsData(data, archive)) {
+                    showNotification('The inventory archive contains invalid component data or missing datasheet files.', 'error');
+                    return;
+                }
+
+                const originalData = JSON.stringify(data);
+                components = normalizeComponentsData(data);
+                inventoryArchive = archive;
+                inventoryRevision += 1;
+                hasUnsavedChanges = JSON.stringify(components) !== originalData;
+                initialModal.style.display = 'none';
+                componentDetail.style.display = 'none';
+                document.getElementById('statsContainer').style.display = 'block';
+                selectedComponent = null;
+                renderComponentTables();
+                renderStats();
+                showNotification('Inventory archive opened successfully!', 'success');
+            } catch (error) {
+                showNotification('Unable to open the inventory archive. Please select a valid ZIP file.', 'error');
+                console.error('Error opening inventory archive:', error);
+            } finally {
+                event.target.value = '';
+            }
         }
 
         // Validate components data structure
-        function validateComponentsData(data) {
-            if (!data || typeof data !== 'object') return false;
+        function validateComponentsData(data, archive) {
+            if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
             
             // Check if data has at least one component category
             const categories = Object.keys(data);
@@ -232,28 +266,69 @@
                 
                 // Check each component in the category has required fields
                 for (const component of data[category]) {
+                    if (!component || typeof component !== 'object' || Array.isArray(component)) return false;
                     // Check if component has either value or name field
                     if (!component.value && !component.name) return false;
                     if (!component.amount) return false;
+
+                    if (component.datasheets !== undefined && !Array.isArray(component.datasheets)) return false;
+                    for (const datasheet of component.datasheets || []) {
+                        if (!datasheet || typeof datasheet.path !== 'string' ||
+                            typeof datasheet.name !== 'string' || !datasheet.name) return false;
+                        const fileName = datasheet.path.slice('Datasets/'.length);
+                        if (!datasheet.path.startsWith('Datasets/') ||
+                            !fileName ||
+                            fileName === '.' ||
+                            fileName === '..' ||
+                            fileName.includes('\\') ||
+                            fileName.includes('/')) return false;
+                        if (archive && !archive.file(`${inventoryRoot}${datasheet.path}`)) return false;
+                    }
                 }
             }
             
             return true;
         }
 
-        // Save components to file
-        function saveToFile() {
-            const dataStr = JSON.stringify(components, null, 2);
-            const dataUri = 'data:application/json;charset=utf-8,'+ encodeURIComponent(dataStr);
-            
-            const exportFileDefaultName = 'components_inventory.json';
-            
-            const linkElement = document.createElement('a');
-            linkElement.setAttribute('href', dataUri);
-            linkElement.setAttribute('download', exportFileDefaultName);
-            linkElement.click();
-            
-            showNotification('File saved successfully!', 'success');
+        function normalizeComponentsData(data) {
+            Object.values(data).forEach(category => {
+                category.forEach(component => {
+                    delete component.datasheet;
+                    if (!Array.isArray(component.datasheets)) {
+                        component.datasheets = [];
+                    }
+                });
+            });
+            return data;
+        }
+
+        // Save components and their datasheets in a ZIP archive
+        async function saveToFile() {
+            if (!inventoryArchive) {
+                showNotification('Create or open an inventory archive before saving.', 'error');
+                return;
+            }
+
+            const revisionAtSaveStart = inventoryRevision;
+            try {
+                inventoryArchive.file(inventoryJsonPath, JSON.stringify(components, null, 2));
+                const archiveBlob = await inventoryArchive.generateAsync({
+                    type: 'blob',
+                    compression: 'DEFLATE',
+                    compressionOptions: { level: 6 }
+                });
+                const downloadUrl = URL.createObjectURL(archiveBlob);
+                const linkElement = document.createElement('a');
+                linkElement.href = downloadUrl;
+                linkElement.download = 'components_inventory.zip';
+                linkElement.click();
+                setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+                hasUnsavedChanges = inventoryRevision !== revisionAtSaveStart;
+                showNotification('Inventory archive saved successfully!', 'success');
+            } catch (error) {
+                showNotification('Unable to save the inventory archive.', 'error');
+                console.error('Error saving inventory archive:', error);
+            }
         }
 
         // Show notification
@@ -538,19 +613,34 @@
                 toggle.type = 'button';
                 toggle.className = 'table-toggle-button';
                 toggle.setAttribute('aria-controls', tableId);
-                toggle.setAttribute('aria-expanded', String(!table.hidden));
-                toggle.textContent = table.hidden ? 'Expand' : 'Collapse';
+                const toggleIcon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+                toggleIcon.setAttribute('viewBox', '0 0 24 24');
+                toggleIcon.setAttribute('aria-hidden', 'true');
+                const toggleIconPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                toggleIconPath.setAttribute('fill', 'none');
+                toggleIconPath.setAttribute('stroke', 'currentColor');
+                toggleIconPath.setAttribute('stroke-width', '2');
+                toggleIconPath.setAttribute('stroke-linecap', 'round');
+                toggleIconPath.setAttribute('stroke-linejoin', 'round');
+                toggleIcon.appendChild(toggleIconPath);
+                toggle.appendChild(toggleIcon);
+                const updateToggle = () => {
+                    const isExpanded = !table.hidden;
+                    toggle.setAttribute('aria-expanded', String(isExpanded));
+                    toggle.setAttribute('aria-label', `${isExpanded ? 'Collapse' : 'Expand'} ${title.textContent}`);
+                    toggleIconPath.setAttribute('d', isExpanded ? 'M6 9l6 6 6-6' : 'M9 18l6-6-6-6');
+                };
+                updateToggle();
                 toggle.addEventListener('click', () => {
                     table.hidden = !table.hidden;
-                    toggle.setAttribute('aria-expanded', String(!table.hidden));
-                    toggle.textContent = table.hidden ? 'Expand' : 'Collapse';
+                    updateToggle();
                     if (table.hidden) {
                         collapsedCategories.add(category);
                     } else {
                         collapsedCategories.delete(category);
                     }
                 });
-                heading.append(title, toggle);
+                heading.append(toggle, title);
                 categoryDiv.appendChild(heading);
                 categoryDiv.appendChild(table);
                 
@@ -599,9 +689,8 @@
             const component = components[category][index];
             const basicSection = document.createElement('div');
             basicSection.className = 'readonly-section';
-            basicSection.innerHTML = '<h4>Basic Properties</h4>';
             Object.keys(component)
-                .filter(field => ![...optionalFields, 'amount'].includes(field))
+                .filter(field => ![...optionalFields, 'amount', 'datasheets'].includes(field))
                 .forEach(field => {
                     const row = document.createElement('div');
                     row.className = 'readonly-field';
@@ -613,42 +702,20 @@
                     basicSection.appendChild(row);
                 });
 
-            const optionalSection = document.createElement('div');
-            optionalSection.className = 'optional-fields';
-            optionalSection.innerHTML = '<h4>Optional Fields</h4>';
-            const detailLabels = {
-                datasheet: 'Datasheet',
-                kicad_symbol: 'KiCAD Symbol',
-                kicad_footprint: 'KiCAD Footprint',
-                model_3d: '3D Model'
-            };
-            optionalFields.forEach(field => {
-                const group = createInputField(field, component[field], {
-                    className: 'detail-field',
-                    id: `detail-${field}`,
-                    label: detailLabels[field],
-                    required: false
-                });
-                if (component[field] && ['datasheet', 'model_3d'].includes(field)) {
-                    const link = document.createElement('a');
-                    link.href = component[field];
-                    link.target = '_blank';
-                    link.textContent = `Open ${detailLabels[field]}`;
-                    group.appendChild(link);
-                }
-                optionalSection.appendChild(group);
+            const amountField = createInputField('amount', component.amount, {
+                className: 'detail-field',
+                id: 'detail-amount',
+                label: 'Amount',
+                required: false
             });
-
-            componentDetailContent.replaceChildren(
-                basicSection,
-                createInputField('amount', component.amount, {
-                    className: 'detail-field',
-                    id: 'detail-amount',
-                    label: 'Amount',
-                    required: false
-                }),
-                optionalSection
-            );
+            const documentationSection = createDatasheetsSection(component, 'detailDatasheets');
+            componentDetailContent.replaceChildren(basicSection, amountField, documentationSection);
+            amountField.querySelector('input').addEventListener('change', event => {
+                updateComponentAmount(category, index, event.currentTarget);
+            });
+            documentationSection.querySelector('input[type="file"]').addEventListener('change', event => {
+                handleDocumentationUpload(category, index, event.currentTarget);
+            });
             document.getElementById('statsContainer').style.display = 'none';
             componentDetail.style.display = 'block';
         }
@@ -678,32 +745,139 @@
             return group;
         }
 
-        // Update component fields
-        function updateComponentFields() {
-            if (!selectedComponent) return;
-            
-            const component = components[selectedComponent.category][selectedComponent.index];
-            
-            // Update amount field
-            const amountInput = document.getElementById('detail-amount');
-            const newAmount = parseInt(amountInput.value);
-            if (isNaN(newAmount) || newAmount < 0) {
-                alert('Please enter a valid amount');
+        function createDatasheetsSection(component, inputId) {
+            const section = document.createElement('div');
+            section.className = 'documentation-section';
+            const heading = document.createElement('h4');
+            heading.textContent = 'Documentation';
+            section.appendChild(heading);
+
+            const datasheets = component.datasheets || [];
+            if (datasheets.length) {
+                const list = document.createElement('ul');
+                datasheets.forEach(datasheet => {
+                    const item = document.createElement('li');
+                    const link = document.createElement('a');
+                    link.href = '#';
+                    link.textContent = datasheet.name;
+                    link.addEventListener('click', event => openDatasheet(event, datasheet));
+                    item.appendChild(link);
+                    list.appendChild(item);
+                });
+                section.appendChild(list);
+            } else {
+                const emptyMessage = document.createElement('p');
+                emptyMessage.textContent = 'No documents added.';
+                section.appendChild(emptyMessage);
+            }
+
+            const fileInput = document.createElement('input');
+            fileInput.type = 'file';
+            fileInput.id = inputId;
+            fileInput.className = 'documentation-file-input';
+            fileInput.accept = '.pdf,application/pdf';
+            fileInput.multiple = true;
+            const uploadButton = document.createElement('label');
+            uploadButton.className = 'file-button documentation-upload-button';
+            uploadButton.htmlFor = inputId;
+            uploadButton.textContent = 'Add PDF Documents';
+            section.append(fileInput, uploadButton);
+            return section;
+        }
+
+        function appendDatasheetsToComponent(component, files) {
+            const selectedFiles = Array.from(files);
+            if (selectedFiles.some(file => !file.name.toLowerCase().endsWith('.pdf'))) {
+                showNotification('Only PDF documentation files are supported.', 'error');
+                return false;
+            }
+            if (!selectedFiles.length) return true;
+            if (!inventoryArchive) {
+                showNotification('Create or open an inventory archive before adding datasheets.', 'error');
+                return false;
+            }
+
+            if (!Array.isArray(component.datasheets)) {
+                component.datasheets = [];
+            }
+            selectedFiles.forEach(file => {
+                const safeName = file.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_');
+                let storedName;
+                let archivePath;
+                do {
+                    datasheetFileSequence += 1;
+                    storedName = `${Date.now().toString(36)}-${datasheetFileSequence}-${safeName}`;
+                    archivePath = `${inventoryRoot}Datasets/${storedName}`;
+                } while (inventoryArchive.file(archivePath));
+
+                inventoryArchive.file(archivePath, file);
+                component.datasheets.push({
+                    path: `Datasets/${storedName}`,
+                    name: file.name
+                });
+            });
+            markInventoryChanged();
+            return true;
+        }
+
+        function openDatasheet(event, datasheet) {
+            event.preventDefault();
+            if (!inventoryArchive) {
+                showNotification('Open an inventory archive before opening datasheets.', 'error');
                 return;
             }
-            component.amount = newAmount;
-            
-            // Update optional fields
-            component.datasheet = document.getElementById('detail-datasheet').value;
-            component.kicad_symbol = document.getElementById('detail-kicad_symbol').value;
-            component.kicad_footprint = document.getElementById('detail-kicad_footprint').value;
-            component.model_3d = document.getElementById('detail-model_3d').value;
-            
+
+            const archiveEntry = inventoryArchive.file(`${inventoryRoot}${datasheet.path}`);
+            if (!archiveEntry) {
+                showNotification(`Document file not found: ${datasheet.name}`, 'error');
+                return;
+            }
+
+            const previewWindow = window.open('', '_blank');
+            if (!previewWindow) {
+                showNotification('Allow pop-ups to open datasheets in a new tab.', 'error');
+                return;
+            }
+            previewWindow.opener = null;
+            archiveEntry.async('uint8array').then(bytes => {
+                if (previewWindow.closed) return;
+                const pdfBlob = new Blob([bytes], { type: 'application/pdf' });
+                const objectUrl = URL.createObjectURL(pdfBlob);
+                datasheetObjectUrls.add(objectUrl);
+                previewWindow.location.href = objectUrl;
+            }).catch(error => {
+                previewWindow.close();
+                showNotification(`Unable to open document: ${datasheet.name}`, 'error');
+                console.error('Error opening document:', error);
+            });
+        }
+
+        function updateComponentAmount(category, index, amountInput) {
+            const newAmount = amountInput.value === '' ? NaN : Number(amountInput.value);
+            if (!Number.isInteger(newAmount) || newAmount < 0) {
+                alert('Please enter a valid amount');
+                amountInput.value = components[category][index].amount;
+                return;
+            }
+
+            if (components[category][index].amount === newAmount) return;
+            components[category][index].amount = newAmount;
+            markInventoryChanged();
             renderComponentTables();
-            showComponentDetail(selectedComponent.category, selectedComponent.index);
             renderStats();
-            
-            showNotification('Component updated successfully!', 'success');
+            showNotification('Amount updated successfully!', 'success');
+        }
+
+        function handleDocumentationUpload(category, index, fileInput) {
+            const component = components[category][index];
+            if (!appendDatasheetsToComponent(component, fileInput.files)) {
+                fileInput.value = '';
+                return;
+            }
+
+            fileInput.value = '';
+            showComponentDetail(category, index);
+            showNotification('Documentation added successfully!', 'success');
         }
 
         // Delete component
@@ -712,6 +886,7 @@
             
             if (confirm('Are you sure you want to delete this component?')) {
                 components[selectedComponent.category].splice(selectedComponent.index, 1);
+                markInventoryChanged();
                 
                 renderComponentTables();
                 renderStats();
@@ -767,6 +942,7 @@
                 });
                 componentFieldsContainer.appendChild(optionalSection);
             }
+            componentFieldsContainer.appendChild(createDatasheetsSection({ datasheets: [] }, 'newDatasheets'));
         }
 
         // Add new component
@@ -786,11 +962,14 @@
                     ? parseFloat(input.value) || 0
                     : input.value;
             });
+            newComponent.datasheets = [];
+            if (!appendDatasheetsToComponent(newComponent, document.getElementById('newDatasheets').files)) return;
             
             if(!(type in components)) {
                 components[type] = [];
             }
             components[type].push(newComponent);
+            markInventoryChanged();
             
             renderComponentTables();
             renderStats();

@@ -10,8 +10,8 @@
     <div class="container">
         <div class="left-panel">
             <div class="action-buttons">
-                <button id="openFileBtn" class="file-button">Open File</button>
-                <button id="saveFileBtn" class="file-button">Save to File</button>
+                <button id="openFileBtn" class="file-button">Open Archive</button>
+                <button id="saveFileBtn" class="file-button">Save ZIP Archive</button>
                 <button id="addComponentBtn" class="add-button">Add Component</button>
                 <button id="themeToggleBtn" class="theme-button" type="button" aria-pressed="false">Dark theme: Off</button>
             </div>
@@ -42,7 +42,6 @@
                 <div id="componentDetailContent">
                     <!-- Component details will be shown here -->
                 </div>
-                <button id="updateComponentBtn" class="update-button">Update Component</button>
                 <button id="deleteComponentBtn" class="delete-button">Delete Component</button>
             </div>
         </div>
@@ -52,9 +51,9 @@
     <div id="initialModal" class="modal initial-modal">
         <div class="modal-content">
             <h2>Electronics Components Inventory</h2>
-            <p>Would you like to open an existing inventory file or create a new one?</p>
+            <p>Would you like to open an existing inventory ZIP archive or create a new one?</p>
             <button id="createNewBtn" class="choice-button">Create New</button>
-            <button id="openExistingBtn" class="choice-button secondary">Open File</button>
+            <button id="openExistingBtn" class="choice-button secondary">Open ZIP Archive</button>
         </div>
     </div>
     
@@ -92,8 +91,9 @@
     </div>
 
     <!-- Hidden file input -->
-    <input type="file" id="fileInput" accept=".json">
+    <input type="file" id="fileInput" accept=".zip,application/zip">
 
+    <script src="vendor/jszip/jszip.min.js" defer></script>
     <script src="script.js" defer></script>
 </body>
 </html>
